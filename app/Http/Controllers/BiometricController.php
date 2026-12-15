@@ -377,6 +377,19 @@ class BiometricController extends Controller
 
             ]);
 
+            // Pengurangan Stok Nyata saat Pembayaran Berhasil
+            foreach ($transaction->details as $detail) {
+                if ($detail->menu_id) {
+                    $m = Menu::find($detail->menu_id);
+                    if ($m) {
+                        $m->decrement('stock', (int) $detail->qty);
+                        if ($m->stock < 0) {
+                            $m->update(['stock' => 0]);
+                        }
+                    }
+                }
+            }
+
 
 
             Cache::put("payment_status_{$transaction->transaction_code}", [
@@ -574,6 +587,28 @@ class BiometricController extends Controller
         \Illuminate\Support\Facades\Log::info("[SPEED_BENCHMARK] T0_CLICK_BAYAR: {$orderCode} at " . microtime(true));
 
 
+
+        
+        // Validasi Ketersediaan Stok Menu Sebelum Membuat Pesanan
+        foreach ($request->items as $item) {
+            $mCheck = null;
+            if (!empty($item['menu_id'])) {
+                $mCheck = Menu::find($item['menu_id']);
+            }
+            if (!$mCheck && !empty($item['name'])) {
+                $mCheck = Menu::where('nama_menu', $item['name'])->first();
+            }
+
+            if ($mCheck) {
+                $requestedQty = (int) ($item['qty'] ?? 1);
+                if ($mCheck->stock < $requestedQty) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Stok untuk '{$mCheck->nama_menu}' tidak mencukupi (Tersisa: {$mCheck->stock} porsi). Silakan sesuaikan pesanan Anda.",
+                    ], 422);
+                }
+            }
+        }
 
         DB::beginTransaction();
 
@@ -883,7 +918,7 @@ class BiometricController extends Controller
 
                     'line1' => 'PEMBAYARAN LUNAS',
 
-                    'line2' => 'Rp ' . number_format($transaction->total_amount, 0, ',', '.') . ' (' . ($transaction->student->name ?? 'Mahasiswa') . ')',
+                    'line2' => 'Rp ' . number_format($transaction->total_amount, 0, ',', '.') . ' (' . ($transaction->student->name ?? 'Pelanggan') . ')',
 
                     'status' => 'success',
 
@@ -957,7 +992,7 @@ class BiometricController extends Controller
 
                 'total_amount' => (float) $transaction->total_amount,
 
-                'student_name' => $transaction->student->name ?? 'Mahasiswa',
+                'student_name' => $transaction->student->name ?? 'Pelanggan',
 
                 'merchant_name' => $transaction->kantin->nama_kantin ?? 'Kantin PSDKU',
 
@@ -1027,7 +1062,7 @@ class BiometricController extends Controller
 
         $customer = [
 
-            'name' => $student->name ?? 'Mahasiswa PSDKU',
+            'name' => $student->name ?? 'Pelanggan',
 
             'email' => $student->email ?? 'mahasiswa@polinema.ac.id',
 
@@ -1137,15 +1172,37 @@ class BiometricController extends Controller
 
         try {
 
+            $powerState = Cache::get("esp32_power_state_{$deviceId}", 'on');
+
             PerangkatEsp32::where('device_id', $deviceId)->update([
 
-                'status' => 'online',
+                'status' => $powerState === 'off' ? 'standby_off' : 'online',
 
                 'last_ping' => now(),
 
             ]);
 
         } catch (\Exception $e) {}
+
+
+
+        // Cek perintah wireless dari aplikasi mobile (restart / power_off)
+        $pendingCmd = Cache::pull("esp32_command_{$deviceId}");
+        if ($pendingCmd === 'restart') {
+            return response()->json([
+                'mode' => 'restart',
+                'command' => 'restart',
+                'power' => Cache::get("esp32_power_state_{$deviceId}", 'on'),
+            ]);
+        }
+
+        $powerState = Cache::get("esp32_power_state_{$deviceId}", 'on');
+        if ($powerState === 'off') {
+            return response()->json([
+                'mode' => 'standby_off',
+                'power' => 'off',
+            ]);
+        }
 
 
 
@@ -1607,11 +1664,18 @@ class BiometricController extends Controller
 
 
 
+        $powerState = Cache::get("esp32_power_state_{$deviceId}", 'on');
+        $pendingCmd = Cache::get("esp32_command_{$deviceId}");
+
         return response()->json([
 
             'online' => $isOnline,
 
-            'status' => $status,
+            'status' => ($isOnline && $powerState === 'off') ? 'Standby (OFF)' : $status,
+
+            'power_state' => $powerState,
+
+            'pending_command' => $pendingCmd,
 
             'device_id' => $activeId,
 
@@ -1625,6 +1689,43 @@ class BiometricController extends Controller
 
           ->header('X-Accel-Buffering', 'no');
 
+    }
+
+    /**
+     * Kontrol Wireless Device IoT ESP32 (ON / OFF / Restart) dari Aplikasi Mobile
+     * POST /api/mobile/esp32/control
+     */
+    public function controlDevice(Request $request)
+    {
+        $request->validate([
+            'command' => 'required|in:power_on,power_off,restart',
+            'device_id' => 'nullable|string',
+        ]);
+
+        $deviceId = strtolower($request->input('device_id', 'esp32-kios-01'));
+        $command = $request->input('command');
+
+        if ($command === 'power_off') {
+            Cache::put("esp32_power_state_{$deviceId}", 'off', now()->addDays(7));
+            PerangkatEsp32::where('device_id', $deviceId)->update(['status' => 'standby_off']);
+            $msg = 'Perangkat IoT ESP32 berhasil dimatikan (Mode Standby OFF) secara wireless.';
+        } elseif ($command === 'power_on') {
+            Cache::put("esp32_power_state_{$deviceId}", 'on', now()->addDays(7));
+            PerangkatEsp32::where('device_id', $deviceId)->update(['status' => 'online']);
+            $msg = 'Perangkat IoT ESP32 berhasil dinyalakan (Mode Aktif ON) secara wireless.';
+        } else {
+            Cache::put("esp32_power_state_{$deviceId}", 'on', now()->addDays(7));
+            Cache::put("esp32_command_{$deviceId}", 'restart', 60);
+            $msg = 'Perintah restart wireless terkirim ke perangkat IoT ESP32.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'device_id' => $deviceId,
+            'command' => $command,
+            'power_state' => Cache::get("esp32_power_state_{$deviceId}", 'on'),
+            'message' => $msg,
+        ]);
     }
 
 
@@ -1701,7 +1802,7 @@ class BiometricController extends Controller
 
                             'total_amount' => (float) $transaction->total_amount,
 
-                            'student_name' => $transaction->student->name ?? 'Mahasiswa',
+                            'student_name' => $transaction->student->name ?? 'Pelanggan',
 
                             'merchant_name' => $transaction->kantin->nama_kantin ?? 'Kantin PSDKU',
 

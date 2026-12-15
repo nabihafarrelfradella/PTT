@@ -83,8 +83,10 @@ class Menu extends Model
      */
     public function getStockDisplayAttribute()
     {
-        $unit = ($this->kategori_display === 'Minuman') ? 'Gelas' : 'Porsi';
-        return $this->stock . ' ' . $unit;
+        if ($this->stock <= 0) {
+            return 'Habis';
+        }
+        return $this->stock . ' Porsi';
     }
 
     /**

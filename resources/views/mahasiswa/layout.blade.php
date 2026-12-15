@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MyFin - @yield('title', 'Portal Mahasiswa')</title>
+    <title>MyFin - @yield('title', 'Portal Pelanggan')</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -31,7 +31,8 @@
         .header { padding: 1.5rem 3rem; background: var(--surface-color); border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; }
         .header h1 { font-size: 1.4rem; font-weight: 700; }
         .user-profile { display: flex; align-items: center; gap: 1rem; }
-        .avatar { width: 42px; height: 42px; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; }
+        .avatar { width: 42px; height: 42px; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; overflow: hidden; flex-shrink: 0; }
+        .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
         .content-area { padding: 2rem 3rem; }
         .alert-success { background: #d1fae5; color: #065f46; padding: 1rem 1.5rem; border-radius: 10px; margin-bottom: 1.5rem; display: flex; align-items: center; gap: 10px; font-size: 0.9rem; border: 1px solid #a7f3d0; }
         .section-title { font-size: 1.2rem; font-weight: 600; margin-bottom: 1.25rem; color: var(--primary-color); display: flex; justify-content: space-between; align-items: center; }
@@ -85,7 +86,7 @@
     <div class="sidebar">
         <div class="sidebar-logo">
             <span style="font-weight: 800; color: var(--accent-color); font-size: 1.4rem;">MyFin</span>
-            <span style="font-weight: 600; color: var(--text-muted); font-size: 0.9rem; margin-left: 4px;">Mahasiswa</span>
+            <span style="font-weight: 600; color: var(--text-muted); font-size: 0.9rem; margin-left: 4px;">Pelanggan</span>
         </div>
         <a href="{{ route('mahasiswa.dashboard') }}" class="nav-item {{ request()->routeIs('mahasiswa.dashboard') ? 'active' : '' }}">
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
@@ -120,7 +121,13 @@
                     <div style="font-weight: 600; font-size: 0.9rem;">{{ $user->name }}</div>
                     <div style="font-size: 0.8rem; color: var(--text-muted);">{{ $user->email }}</div>
                 </div>
-                <div class="avatar">{{ strtoupper(substr($user->name, 0, 1)) }}</div>
+                <div class="avatar">
+                    @if($user->photo)
+                        <img src="{{ $user->photo_url }}" alt="{{ $user->name }}">
+                    @else
+                        {{ strtoupper(substr($user->name, 0, 1)) }}
+                    @endif
+                </div>
             </div>
         </div>
         <div class="content-area">

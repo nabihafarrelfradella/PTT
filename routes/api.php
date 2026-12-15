@@ -47,11 +47,15 @@ Route::prefix('mobile')->group(function () {
     // Admin
     Route::get('/admin/kantin', [MobileApiController::class, 'adminKantinList']);
     Route::post('/admin/kantin/{id}/approve', [MobileApiController::class, 'adminApproveKantin']);
+    Route::delete('/admin/kantin/{id}', [MobileApiController::class, 'adminDeleteKantin']);
     Route::get('/admin/mahasiswa', [MobileApiController::class, 'adminMahasiswaList']);
     Route::post('/admin/mahasiswa/{id}/reset-bio', [MobileApiController::class, 'adminResetBio']);
+    Route::delete('/admin/mahasiswa/{id}', [MobileApiController::class, 'adminDeleteMahasiswa']);
 
     // Kantin (Merchant)
     Route::get('/kantin/dashboard', [MobileApiController::class, 'kantinDashboard']);
+    Route::get('/kantin/histori', [MobileApiController::class, 'kantinHistori']);
+    Route::get('/kantin/laporan', [MobileApiController::class, 'kantinLaporan']);
     Route::get('/kantin/menu', [MobileApiController::class, 'kantinMenuList']);
     Route::post('/kantin/menu', [MobileApiController::class, 'kantinStoreMenu']);
     Route::post('/kantin/menu/{id}/update', [MobileApiController::class, 'kantinUpdateMenu']);
@@ -59,8 +63,9 @@ Route::prefix('mobile')->group(function () {
     Route::get('/kantin/rekening', [MobileApiController::class, 'kantinGetRekening']);
     Route::post('/kantin/rekening', [MobileApiController::class, 'kantinStoreRekening']);
 
-    // IoT Device & Biometric Endpoints for Mobile
+    // IoT Device & Biometric Endpoints for Mobile (Wireless ON/OFF & Restart)
     Route::get('/esp32/device-status', [\App\Http\Controllers\BiometricController::class, 'getDeviceStatus']);
+    Route::post('/esp32/control', [\App\Http\Controllers\BiometricController::class, 'controlDevice']);
     Route::post('/biometric/start-enroll', [\App\Http\Controllers\BiometricController::class, 'startEnroll']);
     Route::get('/biometric/enroll-status', [\App\Http\Controllers\BiometricController::class, 'enrollStatus']);
 

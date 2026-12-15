@@ -224,10 +224,26 @@ class MidtransService
             $newStatus = 'failed';
         }
 
+        $wasSuccess = ($transaction->status === 'success');
         $transaction->update([
             'status' => $newStatus,
             'midtrans_order_id' => $payload['transaction_id'] ?? $transaction->midtrans_order_id,
         ]);
+
+        // Kurangi stok menu jika status baru menjadi 'success'
+        if ($newStatus === 'success' && !$wasSuccess) {
+            foreach ($transaction->details as $detail) {
+                if ($detail->menu_id) {
+                    $m = \App\Models\Menu::find($detail->menu_id);
+                    if ($m) {
+                        $m->decrement('stock', (int) $detail->qty);
+                        if ($m->stock < 0) {
+                            $m->update(['stock' => 0]);
+                        }
+                    }
+                }
+            }
+        }
 
         return [
             'success' => true,

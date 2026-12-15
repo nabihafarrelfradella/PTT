@@ -144,7 +144,7 @@
             <ul>
                 <li>admin@polinema.ac.id (Admin)</li>
                 <li>sri@kantin.com (Kantin)</li>
-                <li>budi@student.com (Mahasiswa)</li>
+                <li>budi@student.com (Pelanggan)</li>
             </ul>
             <div style="margin-top: 5px;">*Semua password: <b>password</b></div>
         </div>

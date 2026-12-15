@@ -36,7 +36,7 @@
             <img src="/logo.png" alt="MyFin" onerror="this.onerror=null; this.src='https://via.placeholder.com/120x60?text=MyFin';">
         </div>
         <h2 style="text-align:center; margin-bottom: 0.5rem; font-size: 1.4rem;">Buat Akun Baru</h2>
-        <p style="text-align:center; color: var(--text-muted); font-size: 0.9rem; margin-bottom: 1.75rem;">Daftar sebagai Pemilik Kantin atau Mahasiswa</p>
+        <p style="text-align:center; color: var(--text-muted); font-size: 0.9rem; margin-bottom: 1.75rem;">Daftar sebagai Pemilik Kantin atau Pelanggan</p>
         
         @if($errors->any())
         <div class="error-list">
@@ -53,7 +53,7 @@
             <div class="form-group">
                 <label>Daftar Sebagai</label>
                 <select name="role" class="form-control" id="roleSelect" onchange="toggleKantinFields()" required>
-                    <option value="mahasiswa" {{ old('role') == 'mahasiswa' ? 'selected' : '' }}>Mahasiswa</option>
+                    <option value="mahasiswa" {{ old('role') == 'mahasiswa' ? 'selected' : '' }}>Pelanggan</option>
                     <option value="kantin" {{ old('role') == 'kantin' ? 'selected' : '' }}>Pemilik Kantin / Merchant</option>
                 </select>
             </div>
@@ -66,26 +66,30 @@
                 <input type="email" name="email" class="form-control" placeholder="email@contoh.com" value="{{ old('email') }}" required>
             </div>
             <div class="form-group">
-                <label>Foto Profil</label>
+                <label>Foto Profil <span style="font-weight:400; color:var(--text-muted); font-size:0.82rem;">(Opsional)</span></label>
                 <div class="photo-upload">
                     <div class="photo-preview-box" id="photoPreview">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="28" height="28"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
                     </div>
                     <div style="flex: 1;">
-                        <input type="file" name="photo" accept="image/jpeg,image/png" class="form-control" id="photoInput" onchange="previewPhoto(event)" required>
-                        <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.3rem;">JPG/PNG, maks. 2MB</div>
+                        <input type="file" name="photo" accept="image/jpeg,image/png" class="form-control" id="photoInput" onchange="previewPhoto(event)">
+                        <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.3rem;">JPG/PNG, maks. 2MB (boleh dikosongkan)</div>
                     </div>
                 </div>
             </div>
             
             <div class="kantin-fields" id="kantinFields">
                 <div class="form-group">
+                    <label>No. Telepon / WhatsApp</label>
+                    <input type="tel" name="no_telp" id="noTelpInput" class="form-control" placeholder="Contoh: 081234567890" value="{{ old('no_telp') }}">
+                </div>
+                <div class="form-group">
                     <label>Nama Stand Kantin</label>
-                    <input type="text" name="nama_kantin" class="form-control" placeholder="Contoh: Warung Makan Bu Sri" value="{{ old('nama_kantin') }}">
+                    <input type="text" name="nama_kantin" id="namaKantinInput" class="form-control" placeholder="Contoh: Warung Makan Bu Sri" value="{{ old('nama_kantin') }}">
                 </div>
                 <div class="form-group">
                     <label>No Stand / Lokasi</label>
-                    <input type="text" name="no_stand" class="form-control" placeholder="Contoh: Stand 05" value="{{ old('no_stand') }}">
+                    <input type="text" name="no_stand" id="noStandInput" class="form-control" placeholder="Contoh: Stand 05" value="{{ old('no_stand') }}">
                 </div>
             </div>
 
@@ -105,8 +109,11 @@
 
     <script>
         function toggleKantinFields() {
-            const role = document.getElementById('roleSelect').value;
-            document.getElementById('kantinFields').classList.toggle('show', role === 'kantin');
+            const isKantin = document.getElementById('roleSelect').value === 'kantin';
+            document.getElementById('kantinFields').classList.toggle('show', isKantin);
+            document.getElementById('noTelpInput').required = isKantin;
+            document.getElementById('namaKantinInput').required = isKantin;
+            document.getElementById('noStandInput').required = isKantin;
         }
         function previewPhoto(event) {
             const file = event.target.files[0];

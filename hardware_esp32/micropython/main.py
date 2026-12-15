@@ -1,147 +1,100 @@
 # ==============================================================================
 # MYFIN - SISTEM KASIR KANTIN BIOMETRIK & MIDTRANS
-# Platform : ESP32-S3 (MicroPython di Thonny IDE)
-# Display  : Layar Tablet POS Kios (Layar LCD Fisik Ditiadakan Permanen)
-# Fitur    :
-# 1. Pendaftaran Sidik Jari Real-Time Dipicu dari Website Mahasiswa
-# 2. Sinkronisasi Real-Time Dua Arah ke Layar POS Tablet Kios
-# 3. Auto-Debit Resmi Berstandar PCI-DSS Midtrans Core API
+# Platform : ESP32-S3 (MicroPython)
+# Device ID: esp32-kios-01
 # ==============================================================================
 
 import time
 import network
 import json
 import usocket as socket
+import machine
 from machine import Pin, UART
 from as608 import AS608
 
-# ── 1. KONFIGURASI WIFI & SERVER ──
-WIFI_SSID     = "Farrel"                  # Nama Wi-Fi Anda
-WIFI_FALLBACK = "Wifi Farrel"             # Cadangan jika SSID ada spasi
-WIFI_PASSWORD = "12345678"                # Password Wi-Fi
+# --- 1. KONFIGURASI JARINGAN & SERVER ---
+WIFI_SSID     = "Farrel"
+WIFI_FALLBACK = "Wifi Farrel"
+WIFI_PASSWORD = "12345678"
 
-SERVER_HOST   = "43.134.68.142"           # VPS (dulu: 10.244.111.225 laptop)
+SERVER_HOST   = "43.134.28.131"
+SERVER_PORT   = 80
 DEVICE_ID     = "esp32-kios-01"
 
-# ── 2. KONFIGURASI PIN ESP32-S3 (HANYA SENSOR AS608) ──
-# Device IoT murni: Hanya ESP32-S3 dan Sensor Sidik Jari AS608.
-# Tidak ada LCD fisik (tampilan di Layar POS Tablet Kios).
-# Tidak ada Buzzer fisik (efek suara transaksi diputar langsung dari Web/Tablet).
-UART_TX_PIN   = 17    # Pin RX Sensor AS608
-UART_RX_PIN   = 18    # Pin TX Sensor AS608
+UART_TX_PIN   = 17
+UART_RX_PIN   = 18
 
-# ── 3. INISIALISASI PERANGKAT KERAS ──
-def beep(duration_ms=80):
-    pass
-
-def beep_success():
-    pass
-
-def beep_error():
-    pass
-
-def log_status(line1, line2=""):
-    """Terminal log ringkas (tampilan utama pelanggan ada di Layar POS Tablet Kios)."""
-    if line1 not in ["MYFIN KIOSK", "Inisialisasi...", "Standby"]:
-        if line2:
-            print(f"[ESP32] {line1} - {line2}")
-        else:
-            print(f"[ESP32] {line1}")
-
-lcd_show = log_status
-
-# Inisialisasi Sensor AS608
 uart = UART(1, baudrate=57600, tx=Pin(UART_TX_PIN), rx=Pin(UART_RX_PIN))
 finger = AS608(uart)
 
-# ── 4. KONEKSI WI-FI RINGKAS ──
+SERVER_ADDR = (SERVER_HOST, SERVER_PORT)
+
+def log_msg(msg):
+    print(f"[{DEVICE_ID}] {msg}")
+
 def connect_wifi():
     wlan = network.WLAN(network.STA_IF)
-    if not wlan.active():
-        wlan.active(True)
-        time.sleep_ms(100)
-
+    wlan.active(True)
     if wlan.isconnected():
         return True
 
-    for ssid in [WIFI_SSID, WIFI_FALLBACK]:
+    for ssid in (WIFI_SSID, WIFI_FALLBACK):
         if not ssid:
             continue
+        log_msg(f"Menghubungkan ke Wi-Fi: {ssid}...")
         try:
-            wlan.disconnect()
-            time.sleep_ms(50)
-        except:
-            pass
-        wlan.connect(ssid, WIFI_PASSWORD)
-        for _ in range(25):
-            if wlan.isconnected():
-                return True
+            wlan.active(False)
             time.sleep_ms(200)
+            wlan.active(True)
+            time.sleep_ms(200)
+            wlan.connect(ssid, WIFI_PASSWORD)
+        except Exception as e:
+            log_msg(f"Wi-Fi retry: {e}")
+            time.sleep_ms(500)
+            continue
+        for _ in range(30):
+            if wlan.isconnected():
+                log_msg(f"Wi-Fi Terhubung! IP: {wlan.ifconfig()[0]}")
+                return True
+            time.sleep_ms(250)
 
+    log_msg("Gagal terhubung ke Wi-Fi!")
     return False
-
-# ── 5. FUNGSI HTTP REQUEST HELPER ──
-SERVER_ADDR = None
-
-def get_server_addr():
-    global SERVER_ADDR
-    if SERVER_ADDR is None:
-        try:
-            SERVER_ADDR = socket.getaddrinfo(SERVER_HOST, SERVER_PORT)[0][-1]
-        except Exception:
-            SERVER_ADDR = (SERVER_HOST, SERVER_PORT)
-    return SERVER_ADDR
 
 def http_request(path, method="GET", body=None, timeout=2):
     s = None
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(timeout)
-        s.connect(get_server_addr())
+        s.connect(SERVER_ADDR)
 
         payload_bytes = json.dumps(body).encode("utf-8") if body else b""
         req = (
             f"{method} {path} HTTP/1.0\r\n"
-            f"Host: {SERVER_HOST}:{SERVER_PORT}\r\n"
+            f"Host: {SERVER_HOST}\r\n"
             "Content-Type: application/json\r\n"
             "Accept: application/json\r\n"
-            f"Content-Length: {len(payload_bytes)}\r\n"
-            "Connection: close\r\n\r\n"
+            f"Content-Length: {len(payload_bytes)}\r\n\r\n"
         ).encode("utf-8") + payload_bytes
 
         s.send(req)
 
         response = b""
-        content_len = None
-
         while True:
             chunk = s.recv(512)
             if not chunk:
                 break
             response += chunk
 
-            # Cek Content-Length agar selesai INSTAN tanpa nunggu socket timeout
-            if content_len is None and b"\r\n\r\n" in response:
-                parts = response.split(b"\r\n\r\n", 1)
-                for h_line in parts[0].split(b"\r\n"):
-                    if h_line.lower().startswith(b"content-length:"):
-                        try:
-                            content_len = int(h_line.split(b":", 1)[1].strip())
-                        except Exception:
-                            pass
-
-            if content_len is not None and b"\r\n\r\n" in response:
-                body_len = len(response.split(b"\r\n\r\n", 1)[1])
-                if body_len >= content_len:
-                    break
-
         s.close()
         s = None
 
-        resp_str = response.decode("utf-8")
-        if "\r\n\r\n" in resp_str:
-            data_part = resp_str.split("\r\n\r\n", 1)[1]
-            return json.loads(data_part)
+        if b"\r\n\r\n" in response:
+            raw_body = response.split(b"\r\n\r\n", 1)[1].decode("utf-8", "ignore")
+            s_idx = raw_body.find("{")
+            e_idx = raw_body.rfind("}")
+            if s_idx != -1 and e_idx != -1:
+                return json.loads(raw_body[s_idx:e_idx+1])
         return None
     except Exception as e:
         if s:
@@ -151,276 +104,186 @@ def http_request(path, method="GET", body=None, timeout=2):
                 pass
         return None
 
-# ── 6. PENDAFTARAN SIDIK JARI (ENROLLMENT) ──
-def report_step(step, attempt):
-    """Lapor langkah ke web secara real-time. Return False jika dibatalkan."""
-    res = http_request("/api/biometric/enroll-progress", "POST", {"step": step, "attempt": attempt}, timeout=2)
-    if res and res.get("cancelled"):
+def send_payment(finger_id):
+    log_msg(f"Kirim verifikasi ID #{finger_id} ke server...")
+    payload = {
+        "fingerprint_id": finger_id,
+        "device_id": DEVICE_ID
+    }
+    res = http_request("/api/biometric/verify", "POST", payload, timeout=4)
+    if res and res.get("status") == "success":
+        nama = res.get("student", {}).get("name", "Pelanggan")
+        total = res.get("transaction", {}).get("total_amount", 0)
+        log_msg(f"[SUKSES] Lunas Rp {int(total):,} ({nama})")
+        return True
+    elif res and res.get("status") == "identified":
+        nama = res.get("student", {}).get("name", "Pelanggan")
+        log_msg(f"[TERDETEKSI] Mahasiswa: {nama} (Tidak ada pesanan pending)")
         return False
-    return True
+    else:
+        pesan = res.get("message", "Gagal") if res else "Server Timeout"
+        log_msg(f"[GAGAL] {pesan}")
+        return False
+
+# --- ENROLLMENT DARI WEB ---
+def report_step(step, attempt):
+    res = http_request("/api/biometric/enroll-progress", "POST", {"step": step, "attempt": attempt}, timeout=2)
+    return not (res and res.get("cancelled"))
 
 def is_cancelled():
-    """Cek ke server apakah tombol Batal ditekan di web."""
     res = http_request("/api/biometric/enroll-status", "GET", timeout=2)
-    if res is None:
-        return False
-    return res.get("status") not in ("waiting_device", "scanning")
+    return res is not None and res.get("status") not in ("waiting_device", "scanning")
 
 def wait_finger(timeout_s=20):
-    """Tunggu jari menempel. Return 'ok' / 'timeout' / 'cancel'."""
-    start = time.ticks_ms()
-    last_check = start
-    while time.ticks_diff(time.ticks_ms(), start) < timeout_s * 1000:
+    start = time.time()
+    while time.time() - start < timeout_s:
+        if is_cancelled():
+            return "cancel"
         if finger.get_image():
             return "ok"
-        if time.ticks_diff(time.ticks_ms(), last_check) >= 1500:
-            if is_cancelled():
-                return "cancel"
-            last_check = time.ticks_ms()
-        time.sleep_ms(50)
+        time.sleep_ms(30)
     return "timeout"
 
-def wait_lift(timeout_s=10):
-    """Tunggu jari diangkat."""
-    start = time.ticks_ms()
-    while finger.get_image():
-        if time.ticks_diff(time.ticks_ms(), start) > timeout_s * 1000:
-            break
-        time.sleep_ms(50)
-    time.sleep_ms(300)
+def wait_lift(timeout_s=8):
+    start = time.time()
+    while time.time() - start < timeout_s:
+        if not finger.get_image():
+            return True
+        time.sleep_ms(30)
+    return True
 
 def capture(slot):
-    """Konversi gambar ke template."""
-    if finger.image_2_tz(slot=slot):
-        return True
-    time.sleep_ms(100)
-    return finger.get_image() and finger.image_2_tz(slot=slot)
-
-def show_cancelled():
-    print("[ENROLL] Dibatalkan dari website")
-    log_status("DIBATALKAN", "dari Website")
-    beep(200)
-    time.sleep(1.5)
-
-def enroll_fail(user_id, slot_id, msg, l1, l2):
-    log_status(l1, l2)
-    beep_error()
-    http_request("/api/biometric/enroll-finish", "POST", {"user_id": user_id, "slot_id": slot_id, "success": False, "message": msg})
-    time.sleep(2)
+    return finger.image_2_tz(slot=slot)
 
 def execute_enroll(session_data):
-    """Dipicu dari Website Mahasiswa."""
-    student_name = session_data.get("name", "Mahasiswa")
-    slot_id = session_data.get("slot_id", 1)
-    user_id = session_data.get("user_id", 1)
-    first_name = (student_name.split()[0] if student_name else "Mhs")[:8]
-    MAX_ATTEMPT = 3
+    user_id = session_data.get("user_id")
+    slot_id = int(session_data.get("slot_id") or session_data.get("target_slot") or 1)
+    user_name = session_data.get("name", "Mahasiswa")
 
-    print(f"\n[ENROLL] {student_name} -> Slot #{slot_id}")
-    beep(120)
+    log_msg(f"Mulai Enrollment Slot #{slot_id} ({user_name})")
 
-    for attempt in range(1, MAX_ATTEMPT + 1):
-        # 1. Tempel jari pertama
-        log_status(f"DAFTAR: {first_name}", f"Tempel Jari ({attempt}/3)")
-        if not report_step("scan1" if attempt == 1 else "retry", attempt):
-            return show_cancelled()
-        r = wait_finger()
-        if r == "cancel":
-            return show_cancelled()
-        if r == "timeout":
-            return enroll_fail(user_id, slot_id, "Waktu habis, jari tidak ditempelkan", "WAKTU HABIS!", "Dibatalkan")
-        if not capture(1):
-            log_status("Gambar Buram", "Angkat & Ulangi")
-            beep_error()
-            wait_lift()
-            continue
-
-        # 2. Minta angkat jari
-        log_status("OK! ANGKAT JARI", "Terekam 1/2")
-        beep(60)
-        report_step("lift", attempt)
-        wait_lift()
-
-        # 3. Tempel jari kedua
-        log_status("Tempel Lagi...", "Posisi Sama")
-        if not report_step("scan2", attempt):
-            return show_cancelled()
-        r = wait_finger()
-        if r == "cancel":
-            return show_cancelled()
-        if r == "timeout":
-            return enroll_fail(user_id, slot_id, "Waktu habis, jari tidak ditempelkan", "WAKTU HABIS!", "Dibatalkan")
-        if not capture(2):
-            log_status("Gambar Buram", "Angkat & Ulangi")
-            beep_error()
-            wait_lift()
-            continue
-
-        # 4. Simpan model sidik jari
-        log_status("Terekam 2/2", "Mencocokkan...")
-        beep(60)
-        if finger.create_model() and finger.store_model(page_id=slot_id, slot=1):
-            print(f"[ENROLL SUKSES] Slot #{slot_id}")
-            log_status("STATUS: BERHASIL", f"ID #{slot_id} Tersimpan")
-            beep_success()
-            http_request("/api/biometric/enroll-finish", "POST", {"user_id": user_id, "slot_id": slot_id, "success": True})
-            time.sleep(2.5)
+    for attempt in range(1, 4):
+        if not report_step("step1_wait", attempt):
             return
 
-        print(f"[ENROLL] Percobaan {attempt} gagal, ulangi...")
-        log_status("Tidak Cocok", "Angkat & Ulangi")
-        beep_error()
+        res = wait_finger(20)
+        if res == "cancel" or res == "timeout":
+            http_request("/api/biometric/enroll-finish", "POST", {"user_id": user_id, "slot_id": slot_id, "success": False, "message": "Batal/Timeout"})
+            return
+
+        report_step("step1_process", attempt)
+        if not capture(1):
+            wait_lift()
+            continue
+
+        # --- CEK DUPLIKASI SIDIK JARI (TIDAK MEMPENGARUHI KASIR KARENA HANYA BERJALAN SAAT PENDAFTARAN) ---
+        existing_slot, score = finger.search(start=0, count=127)
+        if existing_slot is not None and score > 20 and existing_slot != slot_id:
+            log_msg(f"Duplikasi Terdeteksi! Sudah terdaftar di Slot #{existing_slot} (Score: {score})")
+            http_request("/api/biometric/enroll-finish", "POST", {
+                "user_id": user_id,
+                "slot_id": slot_id,
+                "success": False,
+                "is_duplicate": True,
+                "existing_slot": existing_slot,
+                "message": f"Sidik jari ini sudah terdaftar di Slot #{existing_slot} pada akun lain!"
+            })
+            wait_lift()
+            return
+
+        report_step("step2_lift", attempt)
         wait_lift()
-        time.sleep_ms(500)
+        time.sleep_ms(300)
 
-    # Gagal setelah 3x percobaan
-    enroll_fail(user_id, slot_id, "Sidik jari tidak cocok setelah 3x percobaan", "STATUS: GAGAL", "Coba dari Web")
+        report_step("step2_wait", attempt)
+        res = wait_finger(20)
+        if res != "ok":
+            http_request("/api/biometric/enroll-finish", "POST", {"user_id": user_id, "slot_id": slot_id, "success": False, "message": "Batal/Timeout"})
+            return
 
-# ── 7. MAIN LOOP ──
-if connect_wifi():
-    print(f"[{DEVICE_ID}] Online | Standby")
-else:
-    print(f"[{DEVICE_ID}] Offline")
+        report_step("step2_process", attempt)
+        if not capture(2):
+            wait_lift()
+            continue
 
-current_mode = "idle"
-current_order_id = ""
-last_poll_time_ms = 0
+        if finger.create_model() and finger.store_model(page_id=slot_id, slot=1):
+            log_msg(f"Pendaftaran Sukses Slot #{slot_id}!")
+            http_request("/api/biometric/enroll-finish", "POST", {"user_id": user_id, "slot_id": slot_id, "success": True})
+            time.sleep(1)
+            return
 
-while True:
-    try:
-        now_ms = time.ticks_ms()
+        wait_lift()
 
-        # Interval adaptif: saat idle 250ms (cepat sambut order), saat bayar 1500ms
-        poll_interval = 250 if current_mode == "idle" else 1500
+    http_request("/api/biometric/enroll-finish", "POST", {"user_id": user_id, "slot_id": slot_id, "success": False, "message": "Gagal 3x"})
 
-        if time.ticks_diff(now_ms, last_poll_time_ms) >= poll_interval:
-            last_poll_time_ms = now_ms
-            status_data = http_request(f"/api/esp32/status?device_id={DEVICE_ID}", "GET", timeout=2)
+# --- MAIN LOOP (ULTRA SAT-SET: RESPON < 0.5s) ---
+def main():
+    wlan = network.WLAN(network.STA_IF)
+    connect_wifi()
 
-            if status_data:
-                mode = status_data.get("mode", "idle")
+    last_hb_time = 0
+    power_off = False
+    log_msg("Scanner Biometrik Siap! Tempelkan jari kapan saja...")
 
-                # KASUS A: Mahasiswa klik "Daftarkan Sidik Jari" di Website
-                if mode == "enroll":
-                    enroll_session = status_data.get("enroll", {})
-                    execute_enroll(enroll_session)
-                    current_mode = "idle"
-                    current_order_id = ""
-                    continue
+    while True:
+        try:
+            if not wlan.isconnected():
+                connect_wifi()
+                time.sleep_ms(500)
+                continue
 
-                # KASUS B: Ada Transaksi Pesanan di Kios Kasir (Layar Tablet)
-                elif mode == "payment":
-                    total = status_data.get("total_amount", 0)
-                    current_order_id = status_data.get("order_id", "")
-                    if current_mode != "payment":
-                        current_mode = "payment"
-                        total_str = f"Rp {int(total):,}".replace(",", ".")
-                        log_status(total_str, "Tempel Jari!")
-                        beep(60)
-
-                # KASUS C: Standby / Idle
-                elif mode == "idle":
-                    if current_mode != "idle":
-                        current_mode = "idle"
-                        current_order_id = ""
-                        log_status("MYFIN KIOSK", "Standby")
-
-        # Cek apakah ada jari menempel di sensor AS608 (HANYA saat mode pembayaran aktif)
-        if current_mode == "payment" and finger.get_image():
-            print("[AS608] Jari terdeteksi!")
-
-            # 1. Laporkan langsung ke Layar Tablet POS agar status di web berubah 'MEMPROSES JARI..' instan (<0.1s)
-            try:
-                http_request("/api/biometric/payment-progress", "POST", {
-                    "order_id": current_order_id,
-                    "status": "processing",
-                    "line1": "MEMPROSES JARI..",
-                    "line2": "Mencocokkan sidik jari & menghubungi bank..."
-                }, timeout=1)
-            except:
-                pass
-
-            log_status("Memproses Jari..", "Harap Tunggu...")
-
-            # 2. Validasi citra sidik jari
-            if finger.image_2_tz(slot=1):
-                finger_id, score = finger.search(start=0, count=50)
-
-                if finger_id is not None and score > 25:
-                    print(f"[AS608] Cocok di Slot #{finger_id} (Score: {score})")
-
-                    # 3. Kirim ke Backend untuk Auto-Debit Midtrans Core API
-                    res = http_request("/api/biometric/verify", "POST", {
-                        "device_id": DEVICE_ID,
-                        "fingerprint_id": finger_id,
-                        "order_id": current_order_id
-                    }, timeout=10)
-
-                    status_res = res.get("status") if res else ""
-
-                    if status_res == "success":
-                        beep_success()
-                        nama = res.get("student", {}).get("name", "Pelanggan")
-                        total = res.get("transaction", {}).get("total_amount", 0)
-                        print(f"[SUKSES] Terdebet Rp {total} untuk {nama}")
-                        total_fmt = f"{int(total):,}".replace(",", ".")
-                        log_status("PEMBAYARAN LUNAS", f"Rp {total_fmt}")
-                        time.sleep(3.5)
-
-                    elif status_res == "identified":
-                        beep(50)
-                        nama = res.get("student", {}).get("name", "Mahasiswa")[:16]
-                        print(f"[IDENTIFIKASI] {nama} (Tidak ada order aktif)")
-                        log_status(f"Halo, {nama[:10]}", "Pilih Menu Dulu")
-                        time.sleep(2.5)
-
+            # 1. SCAN JARI SEGERA (Hanya aktif jika tidak dalam mode Standby OFF wireless)
+            if not power_off and finger.get_image():
+                if finger.image_2_tz(slot=1):
+                    finger_id, score = finger.search(start=0, count=50)
+                    if finger_id is not None and score > 20:
+                        log_msg(f"Cocok Slot #{finger_id} (Score: {score}) -> Mengirim pembayaran...")
+                        send_payment(finger_id)
+                        time.sleep(2)
                     else:
-                        beep_error()
-                        pesan = res.get("message", "Ditolak") if res else "Server Timeout"
-                        print(f"[GAGAL] {pesan}")
-                        log_status("STATUS: DITOLAK", "Gagal Diproses")
-                        time.sleep(2.5)
-
-                else:
-                    print("[AS608] Sidik jari belum terdaftar!")
-                    # Lapor ke Layar POS Tablet: Jari tidak cocok
-                    try:
+                        log_msg("Sidik jari belum terdaftar!")
                         http_request("/api/biometric/payment-progress", "POST", {
-                            "order_id": current_order_id,
                             "status": "rejected",
                             "line1": "STATUS: DITOLAK",
-                            "line2": "Sidik jari belum terdaftar di sistem"
+                            "line2": "Sidik jari belum terdaftar di sistem",
+                            "dot": "red"
                         }, timeout=1)
-                    except:
-                        pass
+                        time.sleep(1)
+                else:
+                    time.sleep_ms(200)
 
-                    beep_error()
-                    log_status("STATUS: DITOLAK", "Jari Tak Cocok")
-                    time.sleep(2.5)
+            # 2. HEARTBEAT + KONTROL WIRELESS (ON/OFF/RESTART/ENROLL) TIAP 1.5 DETIK
+            now_ms = time.ticks_ms()
+            if time.ticks_diff(now_ms, last_hb_time) >= 1500:
+                last_hb_time = now_ms
+                status_data = http_request(f"/api/esp32/status?device_id={DEVICE_ID}", "GET", timeout=1)
+                if status_data:
+                    mode = status_data.get("mode", "idle")
+                    if mode == "restart":
+                        log_msg("Menerima perintah RESTART wireless dari Mobile App...")
+                        time.sleep_ms(300)
+                        machine.reset()
+                    elif mode == "standby_off":
+                        if not power_off:
+                            log_msg("Mode Standby OFF aktif (dari Mobile App).")
+                        power_off = True
+                    else:
+                        if power_off:
+                            log_msg("Perangkat aktif kembali (Mode ON).")
+                        power_off = False
+                        if mode == "enroll":
+                            enroll_session = status_data.get("enroll", {})
+                            execute_enroll(enroll_session)
+                            last_hb_time = time.ticks_ms()
 
-            else:
-                # Posisi jari kurang pas
-                try:
-                    http_request("/api/biometric/payment-progress", "POST", {
-                        "order_id": current_order_id,
-                        "status": "processing",
-                        "line1": "ULANGI TEMPEL",
-                        "line2": "Jari kurang pas pada sensor pemindai"
-                    }, timeout=1)
-                except:
-                    pass
+            time.sleep_ms(15)
 
-                log_status("ULANGI TEMPEL", "Jari Kurang Pas")
-                time.sleep(1)
+        except KeyboardInterrupt:
+            log_msg("Dihentikan pengguna.")
+            break
+        except Exception as e:
+            print(f"[LOOP ERROR]: {e}")
+            time.sleep_ms(500)
 
-            current_mode = "idle"
-            current_order_id = ""
-
-        time.sleep_ms(10)
-
-    except KeyboardInterrupt:
-        print("\n[STOP] Dihentikan pengguna.")
-        break
-    except Exception as e:
-        print(f"[Loop Err]: {e}")
-        time.sleep(1)
+if __name__ == "__main__":
+    main()

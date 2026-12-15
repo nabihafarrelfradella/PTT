@@ -65,14 +65,12 @@
                 <h2 id="bioCardTitle">Sidik Jari Terhubung</h2>
                 <p id="bioCardDesc">Metode biometrik aktif untuk otorisasi pembayaran instan di kasir.</p>
                 <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
-                    <span id="bioCardIdBadge" style="font-size: 0.75rem; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 6px; font-weight: 600; font-family: monospace;">ID #{{ sprintf('%02d', $biometric->fingerprint_id ?? 1) }}</span>
                     <span id="bioCardTime" style="font-size: 0.75rem; color: var(--text-muted);">Terdaftar: {{ \Carbon\Carbon::parse($biometric->registered_at)->format('d M Y, H:i') }}</span>
                 </div>
             @else
                 <h2 id="bioCardTitle">Belum Terhubung</h2>
                 <p id="bioCardDesc">Tautkan sidik jari Anda ke sensor scanner untuk transaksi cepat tanpa kartu.</p>
                 <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
-                    <span id="bioCardIdBadge" style="display: none; font-size: 0.75rem; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 6px; font-weight: 600; font-family: monospace;"></span>
                     <span id="bioCardTime" style="font-size: 0.75rem; color: var(--text-muted); display: none;"></span>
                 </div>
             @endif
@@ -260,11 +258,6 @@
         const t = document.getElementById('bioCardTime');
         t.textContent = 'Terdaftar: ' + waktu;
         t.style.display = 'inline';
-        const idBadge = document.getElementById('bioCardIdBadge');
-        if (idBadge) {
-            idBadge.textContent = 'ID #' + pad(slotId);
-            idBadge.style.display = 'inline-block';
-        }
         const btn = document.getElementById('bioCardBtn');
         btn.textContent = 'Perbarui Sidik Jari';
         btn.className = 'action-btn secondary';
@@ -400,7 +393,7 @@
                 document.getElementById('bioModalTitle').textContent = 'Duplikasi Sidik Jari Terdeteksi';
                 document.getElementById('bioModalSubtitle').textContent = 'Pendaftaran ditolak demi keamanan akun.';
                 setBadge('● Duplikasi Ditolak', '#fee2e2', '#b91c1c');
-                setStep(data.message || 'Sidik jari ini sudah terdaftar pada akun lain!', 'Satu sidik jari hanya dapat digunakan oleh satu mahasiswa. Silakan gunakan jari lain yang belum terdaftar.');
+                setStep(data.message || 'Sidik jari ini sudah terdaftar pada akun lain!', 'Satu sidik jari hanya dapat digunakan oleh satu pelanggan. Silakan gunakan jari lain yang belum terdaftar.');
                 document.getElementById('bioRetryBtn').textContent = 'Gunakan Jari Lain';
                 document.getElementById('bioRetryBtn').style.display = 'block';
             } else if (data.status === 'failed') {

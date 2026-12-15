@@ -40,8 +40,10 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     });
     Route::get('/kantin', [AdminController::class, 'kantinApproval'])->name('admin.kantin');
     Route::post('/kantin/{id}/approve', [AdminController::class, 'approveKantin'])->name('admin.kantin.approve');
+    Route::delete('/kantin/{id}', [AdminController::class, 'deleteKantin'])->name('admin.kantin.delete');
     Route::get('/mahasiswa', [AdminController::class, 'mahasiswaData'])->name('admin.mahasiswa');
     Route::post('/mahasiswa/{id}/reset-bio', [AdminController::class, 'resetBiometric'])->name('admin.mahasiswa.resetBio');
+    Route::delete('/mahasiswa/{id}', [AdminController::class, 'deleteMahasiswa'])->name('admin.mahasiswa.delete');
 });
 
 // ============ KANTIN ============
@@ -53,6 +55,9 @@ Route::middleware('auth')->prefix('kantin')->group(function () {
     Route::delete('/menu/{id}', [KantinController::class, 'deleteMenu'])->name('kantin.menu.delete');
     Route::get('/rekening', [KantinController::class, 'rekening'])->name('kantin.rekening');
     Route::post('/rekening', [KantinController::class, 'storeRekening'])->name('kantin.rekening.store');
+    Route::get('/histori', [KantinController::class, 'histori'])->name('kantin.histori');
+    Route::get('/laporan', [KantinController::class, 'laporan'])->name('kantin.laporan');
+    Route::get('/laporan/cetak', [KantinController::class, 'cetakLaporan'])->name('kantin.laporan.cetak');
 });
 
 // ============ MAHASISWA ============

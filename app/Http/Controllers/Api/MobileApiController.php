@@ -11,6 +11,8 @@ use App\Models\DebitAccount;
 use App\Models\Biometric;
 use App\Models\Menu;
 use App\Models\Transaction;
+use App\Services\AesCryptoService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
@@ -24,9 +26,12 @@ class MobileApiController extends Controller
             'password' => 'required'
         ]);
 
+        $isEncrypted = (bool) $request->input('is_encrypted', false);
+        $rawPassword = AesCryptoService::decryptIfNeeded($request->password, $isEncrypted);
+
         $user = User::where('email', $request->email)->first();
 
-        if (!$user || !Hash::check($request->password, $user->password)) {
+        if (!$user || !Hash::check($rawPassword, $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Email atau password salah.'
@@ -49,6 +54,7 @@ class MobileApiController extends Controller
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
+                'no_telp' => $user->no_telp,
                 'role' => $user->role,
                 'photo' => $user->photo,
             ],
@@ -58,22 +64,30 @@ class MobileApiController extends Controller
 
     public function register(Request $request)
     {
+        $isEncrypted = (bool) $request->input('is_encrypted', false);
+        $rawPassword = AesCryptoService::decryptIfNeeded($request->input('password'), $isEncrypted);
+        $request->merge(['password' => $rawPassword]);
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
+            'no_telp' => 'nullable|string|max:20',
             'password' => 'required|string|min:6',
             'role' => 'required|in:kantin,mahasiswa',
         ]);
 
         $photoPath = null;
-        if ($request->hasFile('photo')) {
+        if ($request->filled('photo_url')) {
+            $photoPath = $request->input('photo_url');
+        } elseif ($request->hasFile('photo')) {
             $photoPath = $request->file('photo')->store('photos', 'public');
         }
 
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
-            'password' => Hash::make($request->password),
+            'no_telp' => $request->no_telp,
+            'password' => Hash::make($rawPassword),
             'role' => $request->role,
             'photo' => $photoPath,
         ]);
@@ -138,10 +152,43 @@ class MobileApiController extends Controller
         ]);
     }
 
+    public function adminDeleteKantin($id)
+    {
+        $kantin = Kantin::findOrFail($id);
+        DB::transaction(function () use ($kantin) {
+            $userId = $kantin->user_id;
+            RekeningKantin::where('kantin_id', $kantin->id)->delete();
+            Menu::where('kantin_id', $kantin->id)->delete();
+            $kantin->delete();
+            if ($userId) {
+                User::where('id', $userId)->where('role', '!=', 'admin')->delete();
+            }
+        });
+        return response()->json([
+            'success' => true,
+            'message' => 'Akun dan stand kantin berhasil dihapus.'
+        ]);
+    }
+
+    public function adminDeleteMahasiswa($userId)
+    {
+        $user = User::where('id', $userId)->where('role', 'mahasiswa')->firstOrFail();
+        DB::transaction(function () use ($user) {
+            Biometric::where('user_id', $user->id)->delete();
+            DebitAccount::where('user_id', $user->id)->delete();
+            Transaction::where('student_id', $user->id)->update(['student_id' => null]);
+            $user->delete();
+        });
+        return response()->json([
+            'success' => true,
+            'message' => 'Akun mahasiswa berhasil dihapus.'
+        ]);
+    }
+
     public function kantinDashboard(Request $request)
     {
         $userId = $request->input('user_id');
-        $kantin = Kantin::where('user_id', $userId)->first();
+        $kantin = Kantin::with('user')->where('user_id', $userId)->first();
 
         if (!$kantin) {
             return response()->json([
@@ -150,6 +197,9 @@ class MobileApiController extends Controller
             ], 404);
         }
 
+        $todayStr = now()->toDateString();
+
+        // Metrik total all-time (kompatibilitas)
         $totalRevenue = Transaction::where('kantin_id', $kantin->id)
             ->where('status', 'success')
             ->sum('total_amount');
@@ -158,10 +208,61 @@ class MobileApiController extends Controller
             ->where('status', 'success')
             ->count();
 
+        // 1. KPI Metrik Per Hari Ini (identik dengan web KantinController::dashboard)
+        $omsetToday = (int) Transaction::where('kantin_id', $kantin->id)
+            ->where('status', 'success')
+            ->whereDate('created_at', $todayStr)
+            ->sum('total_amount');
+
+        $trxTodayCount = (int) Transaction::where('kantin_id', $kantin->id)
+            ->where('status', 'success')
+            ->whereDate('created_at', $todayStr)
+            ->count();
+
+        $itemsSoldToday = (int) DB::table('transaction_details')
+            ->join('transactions', 'transaction_details.transaction_id', '=', 'transactions.id')
+            ->where('transactions.kantin_id', $kantin->id)
+            ->where('transactions.status', 'success')
+            ->whereDate('transactions.created_at', $todayStr)
+            ->sum('transaction_details.qty');
+
+        $avgOrderToday = $trxTodayCount > 0 ? (int) ($omsetToday / $trxTodayCount) : 0;
+
+        // 2. Tren Penjualan 7 Hari Terakhir
+        $chartLabels = [];
+        $chartRevenue = [];
+        $chartTrxCount = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $dt = now()->subDays($i);
+            $dStr = $dt->toDateString();
+            $chartLabels[] = $dt->format('d M');
+
+            $dayQuery = Transaction::where('kantin_id', $kantin->id)
+                ->where('status', 'success')
+                ->whereDate('created_at', $dStr);
+
+            $chartRevenue[] = (int) $dayQuery->sum('total_amount');
+            $chartTrxCount[] = (int) $dayQuery->count();
+        }
+
+        // 3. Menu Terlaris Hari Ini
+        $topMenusToday = DB::table('transaction_details')
+            ->join('transactions', 'transaction_details.transaction_id', '=', 'transactions.id')
+            ->join('menus', 'transaction_details.menu_id', '=', 'menus.id')
+            ->where('transactions.kantin_id', $kantin->id)
+            ->where('transactions.status', 'success')
+            ->whereDate('transactions.created_at', $todayStr)
+            ->select('menus.nama_menu', DB::raw('SUM(transaction_details.qty) as total_qty'))
+            ->groupBy('menus.id', 'menus.nama_menu')
+            ->orderByDesc('total_qty')
+            ->take(5)
+            ->get();
+
+        // 4. 5 Transaksi Terakhir
         $recentTransactions = Transaction::where('kantin_id', $kantin->id)
-            ->with('student')
+            ->with(['student', 'details.menu'])
             ->latest()
-            ->take(15)
+            ->take(5)
             ->get();
 
         return response()->json([
@@ -170,9 +271,133 @@ class MobileApiController extends Controller
             'summary' => [
                 'total_revenue' => (int) $totalRevenue,
                 'total_transactions' => $totalTransactions,
-                'status_verifikasi' => $kantin->status_verifikasi
+                'status_verifikasi' => $kantin->status_verifikasi,
+                'omset_today' => $omsetToday,
+                'trx_today_count' => $trxTodayCount,
+                'items_sold_today' => $itemsSoldToday,
+                'avg_order_today' => $avgOrderToday,
             ],
+            'chart_7days' => [
+                'labels' => $chartLabels,
+                'revenue' => $chartRevenue,
+                'trx_count' => $chartTrxCount,
+            ],
+            'top_menus_today' => $topMenusToday,
             'recent_transactions' => $recentTransactions
+        ]);
+    }
+
+    public function kantinHistori(Request $request)
+    {
+        $userId = $request->input('user_id');
+        $kantin = Kantin::where('user_id', $userId)->first();
+        if (!$kantin) {
+            return response()->json(['success' => false, 'message' => 'Kantin tidak ditemukan.'], 404);
+        }
+
+        $startDate = $request->input('start_date', now()->startOfMonth()->toDateString());
+        $endDate = $request->input('end_date', now()->toDateString());
+        $status = $request->input('status', 'all');
+
+        $query = Transaction::where('kantin_id', $kantin->id)
+            ->with(['student', 'details.menu'])
+            ->whereDate('created_at', '>=', $startDate)
+            ->whereDate('created_at', '<=', $endDate);
+
+        if ($status === 'failed') {
+            $query->whereIn('status', ['failed', 'cancelled']);
+        } elseif ($status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        $transactions = $query->latest()->get();
+        $totalOmset = (int) $transactions->where('status', 'success')->sum('total_amount');
+        $totalSuccessCount = $transactions->where('status', 'success')->count();
+
+        return response()->json([
+            'success' => true,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'status' => $status,
+            'total_omset' => $totalOmset,
+            'total_success_count' => $totalSuccessCount,
+            'data' => $transactions
+        ]);
+    }
+
+    public function kantinLaporan(Request $request)
+    {
+        $userId = $request->input('user_id');
+        $kantin = Kantin::where('user_id', $userId)->first();
+        if (!$kantin) {
+            return response()->json(['success' => false, 'message' => 'Kantin tidak ditemukan.'], 404);
+        }
+
+        $startDate = $request->input('start_date', now()->startOfMonth()->toDateString());
+        $endDate = $request->input('end_date', now()->toDateString());
+        $status = $request->input('status', 'all');
+
+        $query = Transaction::where('kantin_id', $kantin->id)
+            ->with(['student', 'details.menu'])
+            ->whereDate('created_at', '>=', $startDate)
+            ->whereDate('created_at', '<=', $endDate);
+
+        if ($status === 'failed') {
+            $query->whereIn('status', ['failed', 'cancelled']);
+        } elseif ($status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        $transactions = $query->latest()->get();
+        $successTrx = $transactions->where('status', 'success');
+        $totalOmset = (int) $successTrx->sum('total_amount');
+        $totalSuccessCount = $successTrx->count();
+        $totalPendingCount = $transactions->where('status', 'pending')->count();
+        $totalFailedCount = $transactions->whereIn('status', ['failed', 'cancelled'])->count();
+        $avgTransaction = $totalSuccessCount > 0 ? (int) round($totalOmset / $totalSuccessCount) : 0;
+
+        $productStats = [];
+        $totalItemsSold = 0;
+        foreach ($successTrx as $trx) {
+            foreach ($trx->details as $d) {
+                $menuId = $d->menu_id;
+                $menuName = $d->menu->nama_menu ?? ('Menu #' . $menuId);
+                $category = $d->menu->kategori ?? 'makanan';
+                if (!isset($productStats[$menuId])) {
+                    $productStats[$menuId] = [
+                        'nama_menu' => $menuName,
+                        'kategori' => $category,
+                        'price' => (int) $d->price,
+                        'qty' => 0,
+                        'revenue' => 0,
+                    ];
+                }
+                $productStats[$menuId]['qty'] += (int) $d->qty;
+                $productStats[$menuId]['revenue'] += (int) ($d->price * $d->qty);
+                $totalItemsSold += (int) $d->qty;
+            }
+        }
+
+        uasort($productStats, function ($a, $b) {
+            return $b['qty'] <=> $a['qty'];
+        });
+
+        return response()->json([
+            'success' => true,
+            'kantin' => $kantin,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'status' => $status,
+            'summary' => [
+                'total_omset' => $totalOmset,
+                'total_success_count' => $totalSuccessCount,
+                'total_pending_count' => $totalPendingCount,
+                'total_failed_count' => $totalFailedCount,
+                'avg_transaction' => $avgTransaction,
+                'total_items_sold' => $totalItemsSold,
+            ],
+            'product_stats' => array_values($productStats),
+            'transactions' => $transactions
         ]);
     }
 
@@ -213,7 +438,10 @@ class MobileApiController extends Controller
             'stock' => $request->stock,
         ];
 
-        if ($request->hasFile('foto_menu')) {
+        // Prioritaskan foto_url dari Supabase Storage
+        if ($request->filled('foto_url')) {
+            $data['foto_menu'] = $request->foto_url;
+        } elseif ($request->hasFile('foto_menu')) {
             $data['foto_menu'] = $request->file('foto_menu')->store('menu_photos', 'public');
         } elseif ($request->filled('foto_base64')) {
             $base64 = $request->foto_base64;
@@ -232,8 +460,6 @@ class MobileApiController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->put($fileName, $base64Data);
                 $data['foto_menu'] = $fileName;
             }
-        } elseif ($request->filled('foto_url')) {
-            $data['foto_menu'] = $request->foto_url;
         }
 
         $menu = Menu::create($data);
@@ -256,7 +482,10 @@ class MobileApiController extends Controller
             'stock' => $request->input('stock', $menu->stock),
         ];
 
-        if ($request->hasFile('foto_menu')) {
+        // Prioritaskan foto_url dari Supabase Storage
+        if ($request->filled('foto_url')) {
+            $data['foto_menu'] = $request->foto_url;
+        } elseif ($request->hasFile('foto_menu')) {
             $data['foto_menu'] = $request->file('foto_menu')->store('menu_photos', 'public');
         } elseif ($request->filled('foto_base64')) {
             $base64 = $request->foto_base64;
@@ -275,8 +504,6 @@ class MobileApiController extends Controller
                 \Illuminate\Support\Facades\Storage::disk('public')->put($fileName, $base64Data);
                 $data['foto_menu'] = $fileName;
             }
-        } elseif ($request->filled('foto_url')) {
-            $data['foto_menu'] = $request->foto_url;
         }
 
         $menu->update($data);
@@ -305,15 +532,31 @@ class MobileApiController extends Controller
         $kantin = Kantin::where('user_id', $userId)->first();
         $rekening = RekeningKantin::where('kantin_id', $kantin ? $kantin->id : 0)->first();
 
+        $rekeningArr = null;
+        if ($rekening) {
+            $rekeningArr = $rekening->toArray();
+            $rekeningArr['account_number_encrypted'] = AesCryptoService::encrypt($rekening->account_number);
+            $rekeningArr['account_holder_encrypted'] = AesCryptoService::encrypt($rekening->account_holder_name);
+        }
+
         return response()->json([
             'success' => true,
             'kantin' => $kantin,
-            'rekening' => $rekening
+            'rekening' => $rekeningArr
         ]);
     }
 
     public function kantinStoreRekening(Request $request)
     {
+        $isEncrypted = (bool) $request->input('is_encrypted', false);
+        $rawAccNumber = AesCryptoService::decryptIfNeeded($request->input('account_number'), $isEncrypted);
+        $rawHolderName = AesCryptoService::decryptIfNeeded($request->input('account_holder_name'), $isEncrypted);
+
+        $request->merge([
+            'account_number' => $rawAccNumber,
+            'account_holder_name' => $rawHolderName,
+        ]);
+
         $request->validate([
             'user_id' => 'required',
             'bank_name' => 'required|string',
@@ -330,15 +573,19 @@ class MobileApiController extends Controller
             ['kantin_id' => $kantin->id],
             [
                 'bank_name' => $request->bank_name,
-                'account_number' => $request->account_number,
-                'account_holder_name' => $request->account_holder_name,
+                'account_number' => $rawAccNumber,
+                'account_holder_name' => $rawHolderName,
             ]
         );
 
+        $rekeningArr = $rekening->toArray();
+        $rekeningArr['account_number_encrypted'] = AesCryptoService::encrypt($rekening->account_number);
+        $rekeningArr['account_holder_encrypted'] = AesCryptoService::encrypt($rekening->account_holder_name);
+
         return response()->json([
             'success' => true,
-            'message' => 'Rekening pencairan berhasil disimpan!',
-            'data' => $rekening
+            'message' => 'Rekening pencairan berhasil disimpan (terenkripsi AES-256)!',
+            'data' => $rekeningArr
         ]);
     }
 
@@ -375,8 +622,10 @@ class MobileApiController extends Controller
             'bank_name' => 'required|string',
         ]);
 
-        $cardNumber = preg_replace('/\D/', '', $request->input('card_number', ''));
-        $maskedCard = $request->input('card_token_masked');
+        $isEncrypted = (bool) $request->input('is_encrypted', false);
+        $rawCardInput = AesCryptoService::decryptIfNeeded($request->input('card_number', ''), $isEncrypted);
+        $cardNumber = preg_replace('/\D/', '', $rawCardInput ?? '');
+        $maskedCard = AesCryptoService::decryptIfNeeded($request->input('card_token_masked'), $isEncrypted);
 
         if (!empty($cardNumber)) {
             $prefix = substr($cardNumber, 0, 4);

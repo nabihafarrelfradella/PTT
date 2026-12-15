@@ -210,6 +210,48 @@
             gap: 1.5rem;
             align-items: stretch;
         }
+        
+        /* Stock Badge & Sold-out styling */
+        .menu-card.sold-out {
+            opacity: 0.65;
+            background: #f8fafc;
+        }
+        .menu-card.sold-out:hover {
+            transform: none;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+            border-color: #e2e8f0;
+        }
+        .stock-badge {
+            display: inline-block;
+            font-size: 0.72rem;
+            font-weight: 600;
+            padding: 0.2rem 0.5rem;
+            border-radius: 6px;
+            background: #f1f5f9;
+            color: #475569;
+        }
+        .stock-badge.low {
+            background: #fef3c7;
+            color: #b45309;
+            border: 1px solid #fde68a;
+        }
+        .stock-badge.danger {
+            background: #fee2e2;
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+        }
+        .add-btn.sold-out-btn {
+            background: #f1f5f9;
+            color: #94a3b8;
+            border-color: #e2e8f0;
+            cursor: not-allowed;
+        }
+        .menu-card.sold-out:hover .add-btn.sold-out-btn {
+            background: #f1f5f9;
+            color: #94a3b8;
+            border-color: #e2e8f0;
+        }
+
         .menu-card {
             background: #ffffff;
             border: 1px solid #e5e7eb;
@@ -1070,13 +1112,36 @@
         <div class="menu-area">
             <div class="menu-grid" id="menu-grid">
                 @forelse($menus as $menu)
-                <div class="menu-card" data-category="{{ $menu->effective_category }}" onclick="addToCart('{{ addslashes($menu->nama_menu) }}', {{ $menu->harga }}, '{{ $menu->foto_url }}', {{ $menu->id }})">
+                @php
+                    $isSoldOut = ($menu->stock <= 0);
+                @endphp
+                <div class="menu-card {{ $isSoldOut ? 'sold-out' : '' }}" 
+                     data-category="{{ $menu->effective_category }}"
+                     data-menu-id="{{ $menu->id }}"
+                     data-stock="{{ $menu->stock }}"
+                     data-name="{{ $menu->nama_menu }}"
+                     data-price="{{ $menu->harga }}"
+                     data-img="{{ $menu->foto_url }}"
+                     onclick="handleMenuCardClick(this)">
                     <img src="{{ $menu->foto_url }}" alt="{{ $menu->nama_menu }}" class="menu-image" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1546069901-ba9599a7e63c?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&q=80';">
                     <div class="menu-info">
                         <h3>{{ $menu->nama_menu }}</h3>
-                        <p>Rp {{ number_format($menu->harga, 0, ',', '.') }}</p>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: auto; margin-bottom: 0.75rem;">
+                            <span style="color: #6b7280; font-weight: 600; font-size: 0.875rem;">Rp {{ number_format($menu->harga, 0, ',', '.') }}</span>
+                            @if($isSoldOut)
+                                <span class="stock-badge danger">Habis</span>
+                            @elseif($menu->stock <= 5)
+                                <span class="stock-badge low">Sisa {{ $menu->stock }}</span>
+                            @else
+                                <span class="stock-badge">Stok: {{ $menu->stock }}</span>
+                            @endif
+                        </div>
                     </div>
-                    <div class="add-btn">Tambah</div>
+                    @if(!$isSoldOut)
+                        <div class="add-btn">Tambah</div>
+                    @else
+                        <div class="add-btn sold-out-btn">Stok Habis</div>
+                    @endif
                 </div>
                 @empty
                 <div style="grid-column: 1 / -1; text-align: center; padding: 4rem 1rem; color: var(--text-muted);">
@@ -1342,17 +1407,36 @@
             overlay.classList.toggle('active');
         }
 
-        function addToCart(name, price, img, menu_id = null) {
+        function showSoldOutAlert(name) {
+            showNotification(`Menu "${name}" saat ini sudah habis. Silakan pilih menu lainnya!`, "error", "Stok Habis");
+        }
+
+        function addToCart(name, price, img, menu_id = null, maxStock = 999) {
+            if (maxStock <= 0) {
+                showSoldOutAlert(name);
+                return;
+            }
             const existing = cart.find(item => item.name === name);
             if (existing) {
+                if (existing.qty + 1 > maxStock) {
+                    showNotification(`Maksimal pemesanan "${name}" adalah ${maxStock} porsi sesuai stok yang tersedia.`, "warning", "Batas Stok");
+                    return;
+                }
                 existing.qty++;
             } else {
-                cart.push({name, price, img, qty: 1, menu_id: menu_id});
+                cart.push({name, price, img, qty: 1, menu_id: menu_id, maxStock: maxStock});
             }
             renderCart();
         }
 
         function updateQty(index, delta) {
+            if (delta > 0) {
+                const item = cart[index];
+                if (item.maxStock !== undefined && item.qty + 1 > item.maxStock) {
+                    showNotification(`Maksimal pemesanan "${item.name}" adalah ${item.maxStock} porsi sesuai stok yang tersedia.`, "warning", "Batas Stok");
+                    return;
+                }
+            }
             cart[index].qty += delta;
             if (cart[index].qty <= 0) {
                 cart.splice(index, 1);
@@ -1557,6 +1641,12 @@
                     total_amount: total,
                     device_id: 'ESP32-KANTIN-01'
                 })
+            }).then(async res => {
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) {
+                    closeBiometricModal();
+                    showNotification(data.message || "Gagal membuat pesanan karena stok tidak mencukupi.", "error", "Pesanan Ditolak");
+                }
             }).catch(err => console.error("Checkout background err:", err));
         }
 
@@ -1647,7 +1737,7 @@
                             handlePaymentSuccess({
                                 order_id: currentOrderId,
                                 total_amount: cart.reduce((s, i) => s + (i.price * i.qty), 0),
-                                student_name: "Mahasiswa (Midtrans Snap)",
+                                student_name: "Pelanggan (Midtrans Snap)",
                                 bank: result.payment_type ? result.payment_type.toUpperCase() : "Midtrans QRIS/VA",
                                 midtrans_id: result.transaction_id || result.order_id
                             });
@@ -1710,11 +1800,47 @@
             }
         }
 
+        function handleMenuCardClick(card) {
+            const stock = parseInt(card.dataset.stock || '0', 10);
+            const name = card.dataset.name || '';
+            if (stock <= 0) {
+                showSoldOutAlert(name);
+                return;
+            }
+            addToCart(name, parseFloat(card.dataset.price || '0'), card.dataset.img || '', parseInt(card.dataset.menuId || '0', 10), stock);
+        }
+
+        function decrementMenuStockUI(orderedItems) {
+            if (!Array.isArray(orderedItems)) return;
+            orderedItems.forEach(item => {
+                const card = document.querySelector(`.menu-card[data-menu-id="${item.menu_id}"]`);
+                if (!card) return;
+                const oldStock = parseInt(card.dataset.stock || '0', 10);
+                const newStock = Math.max(0, oldStock - parseInt(item.qty || 1, 10));
+                card.dataset.stock = String(newStock);
+
+                const badge = card.querySelector('.stock-badge');
+                const btn = card.querySelector('.add-btn');
+                if (newStock <= 0) {
+                    card.classList.add('sold-out');
+                    if (badge) { badge.className = 'stock-badge danger'; badge.textContent = 'Habis'; }
+                    if (btn) { btn.classList.add('sold-out-btn'); btn.textContent = 'Stok Habis'; }
+                } else if (newStock <= 5) {
+                    card.classList.remove('sold-out');
+                    if (badge) { badge.className = 'stock-badge low'; badge.textContent = 'Sisa ' + newStock; }
+                } else {
+                    card.classList.remove('sold-out');
+                    if (badge) { badge.className = 'stock-badge'; badge.textContent = 'Stok: ' + newStock; }
+                }
+            });
+        }
+
         function handlePaymentSuccess(txData) {
             playSuccessSound();
 
             paymentCompleted = true; // Tandai pembayaran sukses
             localStorage.removeItem('pendingKiosOrder');
+            decrementMenuStockUI(cart);
 
             document.getElementById('receiptOrderCode').innerText = txData.order_id || currentOrderId;
             document.getElementById('receiptStudentName').innerText = txData.student_name || 'Budi Santoso';

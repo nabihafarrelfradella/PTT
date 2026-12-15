@@ -25,6 +25,14 @@
             <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
             <span>Rekening Pencairan</span>
         </a>
+        <a href="/kantin/histori" class="nav-item">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+            <span>Histori Transaksi</span>
+        </a>
+        <a href="/kantin/laporan" class="nav-item">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+            <span>Laporan</span>
+        </a>
         <div class="nav-logout">
             <form method="POST" action="/logout">@csrf
                 <button type="submit"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg><span>Logout</span></button>
@@ -38,7 +46,7 @@
             <div class="user-info">
                 <div class="avatar">
                     @if(auth()->user()->photo)
-                        <img src="/storage/{{ auth()->user()->photo }}">
+                        <img src="{{ auth()->user()->photo_url }}">
                     @else
                         {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
                     @endif
@@ -77,12 +85,20 @@
                             <td style="font-weight: 500;">{{ $menu->nama_menu }}</td>
                             <td>{{ $menu->kategori_display }}</td>
                             <td>Rp {{ number_format($menu->harga, 0, ',', '.') }}</td>
-                            <td>{{ $menu->stock_display }}</td>
+                            <td>
+                                @if($menu->stock <= 0)
+                                    <span class="status-badge danger">Habis (0)</span>
+                                @elseif($menu->stock <= 5)
+                                    <span class="status-badge warning" style="background:#fef3c7; color:#b45309; border:1px solid #fde68a;">Sisa {{ $menu->stock }}</span>
+                                @else
+                                    <span style="font-weight: 600; color: #1e293b;">{{ $menu->stock_display }}</span>
+                                @endif
+                            </td>
                             <td style="display: flex; gap: 0.5rem; align-items: center;">
                                 <button class="btn btn-outline" style="padding: 0.4rem 0.8rem;" onclick="openEditModal({{ $menu->id }}, '{{ addslashes($menu->nama_menu) }}', '{{ strtolower($menu->kategori_display) }}', {{ $menu->harga }}, {{ $menu->stock }})">Edit</button>
-                                <form method="POST" action="/kantin/menu/{{ $menu->id }}" style="display:inline; margin: 0;">
+                                <form method="POST" action="/kantin/menu/{{ $menu->id }}" style="display:inline; margin: 0;" data-confirm-title="Hapus Menu" data-confirm="Yakin ingin menghapus menu ini dari daftar?" data-confirm-btn="Hapus">
                                     @csrf @method('DELETE')
-                                    <button type="submit" class="btn btn-outline" style="padding: 0.4rem 0.8rem; color: #ef4444; border-color: #fca5a5;" onclick="return confirm('Hapus menu ini?')">Hapus</button>
+                                    <button type="submit" class="btn btn-outline" style="padding: 0.4rem 0.8rem; color: #ef4444; border-color: #fca5a5;">Hapus</button>
                                 </form>
                             </td>
                         </tr>
@@ -121,7 +137,7 @@
                     <input type="number" name="stock" class="form-control" placeholder="50" required>
                 </div>
                 <div class="form-group">
-                    <label>Foto Produk (Opsional)</label>
+                    <label>Foto Produk</label>
                     <input type="file" name="foto_menu" class="form-control" accept="image/*">
                 </div>
                 <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
@@ -158,7 +174,7 @@
                     <input type="number" name="stock" class="form-control" id="editStock" required>
                 </div>
                 <div class="form-group">
-                    <label>Ganti Foto (Opsional)</label>
+                    <label>Foto Produk</label>
                     <input type="file" name="foto_menu" class="form-control" accept="image/*">
                 </div>
                 <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
@@ -179,5 +195,6 @@
             document.getElementById('editMenuModal').classList.add('active');
         }
     </script>
+    @include('partials.confirm_modal')
 </body>
 </html>
